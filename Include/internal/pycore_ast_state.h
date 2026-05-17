@@ -86,6 +86,7 @@ struct ast_state {
     PyObject *LShift_singleton;
     PyObject *LShift_type;
     PyObject *Lambda_type;
+    PyObject *LateDefault_type;
     PyObject *ListComp_type;
     PyObject *List_type;
     PyObject *Load_singleton;

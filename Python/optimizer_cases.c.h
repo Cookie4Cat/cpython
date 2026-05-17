@@ -66,6 +66,15 @@
             break;
         }
 
+        case _IS_FAST_NULL: {
+            JitOptSymbol *res;
+            res = sym_new_not_null(ctx);
+            stack_pointer[0] = res;
+            stack_pointer += 1;
+            assert(WITHIN_STACK_BOUNDS());
+            break;
+        }
+
         /* _LOAD_CONST is not a viable micro-op for tier 2 */
 
         case _LOAD_CONST_MORTAL: {

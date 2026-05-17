@@ -289,6 +289,10 @@ dummy_func(
             GETLOCAL(oparg) = PyStackRef_NULL;
         }
 
+        pure inst(IS_FAST_NULL, (-- res)) {
+            res = PyStackRef_IsNull(GETLOCAL(oparg)) ? PyStackRef_True : PyStackRef_False;
+        }
+
         inst(LOAD_FAST_LOAD_FAST, ( -- value1, value2)) {
             uint32_t oparg1 = oparg >> 4;
             uint32_t oparg2 = oparg & 15;

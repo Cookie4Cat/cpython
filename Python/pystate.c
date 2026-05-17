@@ -13,6 +13,7 @@
 #include "pycore_interpframe.h"   // _PyThreadState_HasStackSpace()
 #include "pycore_object.h"        // _PyType_InitCache()
 #include "pycore_obmalloc.h"      // _PyMem_obmalloc_state_on_heap()
+#include "pycore_opcode_utils.h"  // CONSTANT_LATE_DEFAULT
 #include "pycore_optimizer.h"     // JIT_CLEANUP_THRESHOLD
 #include "pycore_parking_lot.h"   // _PyParkingLot_AfterFork()
 #include "pycore_pyerrors.h"      // _PyErr_Clear()
@@ -908,6 +909,7 @@ interpreter_clear(PyInterpreterState *interp, PyThreadState *tstate)
 #endif
     _PyAST_Fini(interp);
     _PyAtExit_Fini(interp);
+    Py_CLEAR(interp->common_consts[CONSTANT_LATE_DEFAULT]);
 
     // All Python types must be destroyed before the last GC collection. Python
     // types create a reference cycle to themselves in their in their

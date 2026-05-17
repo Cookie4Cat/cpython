@@ -252,8 +252,15 @@ append_ast_args(PyUnicodeWriter *writer, arguments_ty args)
 
         di = i - posonlyarg_count - arg_count + default_count;
         if (di >= 0) {
-            APPEND_CHAR('=');
-            APPEND_EXPR((expr_ty)asdl_seq_GET(args->defaults, di), PR_TEST);
+            expr_ty default_ = (expr_ty)asdl_seq_GET(args->defaults, di);
+            if (default_->kind == LateDefault_kind) {
+                APPEND_STR("=>");
+                APPEND_EXPR(default_->v.LateDefault.value, PR_TEST);
+            }
+            else {
+                APPEND_CHAR('=');
+                APPEND_EXPR(default_, PR_TEST);
+            }
         }
         if (posonlyarg_count && i + 1 == posonlyarg_count) {
             APPEND_STR(", /");
@@ -280,8 +287,14 @@ append_ast_args(PyUnicodeWriter *writer, arguments_ty args)
         if (di >= 0) {
             expr_ty default_ = (expr_ty)asdl_seq_GET(args->kw_defaults, di);
             if (default_) {
-                APPEND_CHAR('=');
-                APPEND_EXPR(default_, PR_TEST);
+                if (default_->kind == LateDefault_kind) {
+                    APPEND_STR("=>");
+                    APPEND_EXPR(default_->v.LateDefault.value, PR_TEST);
+                }
+                else {
+                    APPEND_CHAR('=');
+                    APPEND_EXPR(default_, PR_TEST);
+                }
             }
         }
     }
@@ -942,6 +955,8 @@ append_ast_expr(PyUnicodeWriter *writer, expr_ty e, int level)
         return append_ast_unaryop(writer, e, level);
     case Lambda_kind:
         return append_ast_lambda(writer, e, level);
+    case LateDefault_kind:
+        return append_ast_expr(writer, e->v.LateDefault.value, level);
     case IfExp_kind:
         return append_ast_ifexp(writer, e, level);
     case Dict_kind:

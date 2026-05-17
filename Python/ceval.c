@@ -1842,10 +1842,14 @@ initialize_locals(PyThreadState *tstate, PyFunctionObject *func,
         else
             i = 0;
         if (defcount) {
+            PyObject *late_default = tstate->interp->common_consts[CONSTANT_LATE_DEFAULT];
             PyObject **defs = &PyTuple_GET_ITEM(func->func_defaults, 0);
             for (; i < defcount; i++) {
                 if (PyStackRef_AsPyObjectBorrow(localsplus[m+i]) == NULL) {
                     PyObject *def = defs[i];
+                    if (def == late_default) {
+                        continue;
+                    }
                     localsplus[m+i] = PyStackRef_FromPyObjectNew(def);
                 }
             }
@@ -1865,6 +1869,10 @@ initialize_locals(PyThreadState *tstate, PyFunctionObject *func,
                     goto fail_post_args;
                 }
                 if (def) {
+                    if (def == tstate->interp->common_consts[CONSTANT_LATE_DEFAULT]) {
+                        Py_DECREF(def);
+                        continue;
+                    }
                     localsplus[i] = PyStackRef_FromPyObjectSteal(def);
                     continue;
                 }

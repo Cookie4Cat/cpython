@@ -533,6 +533,9 @@ astfold_expr(expr_ty node_, PyArena *ctx_, _PyASTPreprocessState *state)
         CALL(astfold_arguments, arguments_ty, node_->v.Lambda.args);
         CALL(astfold_expr, expr_ty, node_->v.Lambda.body);
         break;
+    case LateDefault_kind:
+        CALL(astfold_expr, expr_ty, node_->v.LateDefault.value);
+        break;
     case IfExp_kind:
         CALL(astfold_expr, expr_ty, node_->v.IfExp.test);
         CALL(astfold_expr, expr_ty, node_->v.IfExp.body);

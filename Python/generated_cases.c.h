@@ -7711,6 +7711,22 @@
             return result;
         }
 
+        TARGET(IS_FAST_NULL) {
+            #if Py_TAIL_CALL_INTERP
+            int opcode = IS_FAST_NULL;
+            (void)(opcode);
+            #endif
+            frame->instr_ptr = next_instr;
+            next_instr += 1;
+            INSTRUCTION_STATS(IS_FAST_NULL);
+            _PyStackRef res;
+            res = PyStackRef_IsNull(GETLOCAL(oparg)) ? PyStackRef_True : PyStackRef_False;
+            stack_pointer[0] = res;
+            stack_pointer += 1;
+            assert(WITHIN_STACK_BOUNDS());
+            DISPATCH();
+        }
+
         TARGET(IS_OP) {
             #if Py_TAIL_CALL_INTERP
             int opcode = IS_OP;

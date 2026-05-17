@@ -275,6 +275,9 @@ validate_expr(expr_ty exp, expr_context_ty ctx)
         ret = validate_arguments(exp->v.Lambda.args) &&
             validate_expr(exp->v.Lambda.body, Load);
         break;
+    case LateDefault_kind:
+        ret = validate_expr(exp->v.LateDefault.value, Load);
+        break;
     case IfExp_kind:
         ret = validate_expr(exp->v.IfExp.test, Load) &&
             validate_expr(exp->v.IfExp.body, Load) &&

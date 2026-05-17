@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CPython PEP 671 Demo 实现总结</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #18202a;
+      --muted: #5a6573;
+      --line: #d8dee8;
+      --panel: #f7f9fc;
+      --paper: #ffffff;
+      --accent: #0f766e;
+      --accent-2: #b45309;
+      --accent-3: #1d4ed8;
+      --code: #101828;
+      --ok: #15803d;
+      --warn: #b45309;
+      --bad: #b91c1c;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: #eef2f7;
+      font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC",
+        "Microsoft YaHei", sans-serif;
+    }
+
+    main {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 40px 24px 64px;
+    }
+
+    header {
+      border: 1px solid var(--line);
+      background: var(--paper);
+      padding: 32px;
+      border-radius: 8px;
+    }
+
+    h1 {
+      margin: 0 0 12px;
+      font-size: 34px;
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+
+    h2 {
+      margin: 0 0 16px;
+      font-size: 24px;
+      line-height: 1.25;
+      letter-spacing: 0;
+    }
+
+    h3 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      line-height: 1.3;
+      letter-spacing: 0;
+    }
+
+    p {
+      margin: 0 0 14px;
+    }
+
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      font-size: 18px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 18px;
+    }
+
+    .card,
+    section {
+      border: 1px solid var(--line);
+      background: var(--paper);
+      border-radius: 8px;
+    }
+
+    section {
+      margin-top: 20px;
+      padding: 28px;
+    }
+
+    .card {
+      padding: 18px;
+      min-height: 126px;
+    }
+
+    .label {
+      display: inline-block;
+      margin-bottom: 8px;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: .04em;
+    }
+
+    code,
+    pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    code {
+      padding: 2px 5px;
+      border-radius: 5px;
+      color: var(--code);
+      background: #eef3f8;
+    }
+
+    pre {
+      overflow-x: auto;
+      margin: 0;
+      padding: 16px;
+      border-radius: 8px;
+      color: #f8fafc;
+      background: #101828;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+      align-items: start;
+    }
+
+    .pain-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 16px;
+    }
+
+    .pain {
+      padding: 18px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+
+    .pain h3 {
+      color: var(--accent-2);
+    }
+
+    .compare {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .compare-label {
+      display: inline-block;
+      margin-bottom: 6px;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 700;
+    }
+
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .step {
+      position: relative;
+      min-height: 118px;
+      padding: 14px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--panel);
+    }
+
+    .step strong {
+      display: block;
+      margin-bottom: 6px;
+      color: var(--accent-3);
+    }
+
+    .step small {
+      color: var(--muted);
+    }
+
+    .table {
+      width: 100%;
+      border-collapse: collapse;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+    }
+
+    .table th,
+    .table td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+      text-align: left;
+    }
+
+    .table th {
+      background: #edf3fa;
+      font-weight: 700;
+    }
+
+    .table tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .pill {
+      display: inline-block;
+      margin: 4px 6px 4px 0;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: #edf3fa;
+      color: var(--muted);
+      font-size: 13px;
+      white-space: nowrap;
+    }
+
+    .ok {
+      color: var(--ok);
+      font-weight: 700;
+    }
+
+    .warn {
+      color: var(--warn);
+      font-weight: 700;
+    }
+
+    .bad {
+      color: var(--bad);
+      font-weight: 700;
+    }
+
+    ul {
+      margin: 0;
+      padding-left: 20px;
+    }
+
+    li + li {
+      margin-top: 8px;
+    }
+
+    .note {
+      border-left: 4px solid var(--accent-2);
+      padding: 12px 14px;
+      background: #fff7ed;
+      border-radius: 6px;
+      color: #4a3a24;
+    }
+
+    @media (max-width: 860px) {
+      main {
+        padding: 24px 14px 44px;
+      }
+
+      header,
+      section {
+        padding: 22px;
+      }
+
+      .grid,
+      .two-col,
+      .pain-grid,
+      .flow {
+        grid-template-columns: 1fr;
+      }
+
+      h1 {
+        font-size: 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <span class="label">CPython 3.14.3 Demo</span>
+      <h1>PEP 671 风格 late-bound defaults 实现总结</h1>
+      <p class="lead">
+        目标是在普通同步 <code>def</code> 里支持 <code>=></code> 默认值：
+        定义时不求值，只有调用时参数被省略才在函数作用域内求值。
+      </p>
+      <div class="grid">
+        <div class="card">
+          <span class="label">语法</span>
+          <p><code>def f(x=>[], end=>len(seq))</code> 可解析为 AST 中的 <code>LateDefault</code> 节点。</p>
+        </div>
+        <div class="card">
+          <span class="label">语义</span>
+          <p><code>=</code> 仍在定义时求值；<code>=></code> 在调用入口 prologue 里按需求值。</p>
+        </div>
+        <div class="card">
+          <span class="label">限制</span>
+          <p><code>lambda</code>、<code>async def</code>、generator function 中使用 <code>=></code> 会报错。</p>
+        </div>
+      </div>
+    </header>
+
+    <section>
+      <h2>一个例子</h2>
+      <div class="two-col">
+        <pre><code>seq = [1, 2, 3]
+
+def f(x=>[], end=>len(seq)):
+    x.append(end)
+    return x
+
+f()      # [3]
+f()      # [3]，新的 list
+f([9])   # [9, 3]，显式传参跳过 x 的默认值求值</code></pre>
+        <div>
+          <h3>关键行为</h3>
+          <ul>
+            <li><code>x=>[]</code> 每次省略 <code>x</code> 都创建新的 list。</li>
+            <li><code>end=>len(seq)</code> 在函数调用时读取当前作用域可见的 <code>seq</code>。</li>
+            <li>如果用户显式传了参数，对应 late default 完全不执行。</li>
+            <li>如果 late default 引用尚未绑定的本地变量，会走 <code>UnboundLocalError</code>。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>它解决了什么痛点</h2>
+      <p>
+        Python 现在只有一种默认值：<code>=</code>，它在 <strong>def 执行时</strong> 求值。
+        这很高效，也很稳定；但很多真实 API 想表达的是“调用者不传时，按这次调用的上下文算一个默认值”。
+        PEP 671 给这个需求一个能直接写在函数签名里的表达方式。
+      </p>
+
+      <div class="pain-grid">
+        <div class="pain">
+          <h3>痛点 1：<code>None</code> 被迫兼职“没传”</h3>
+          <p>很多函数需要区分“用户真的传了 <code>None</code>”和“用户没传”。旧写法只能让 <code>None</code> 客串哨兵。</p>
+          <div class="compare">
+            <div>
+              <span class="compare-label">旧写法</span>
+              <pre><code>def connect(timeout=None):
+    if timeout is None:
+        timeout = default_timeout</code></pre>
+            </div>
+            <div>
+              <span class="compare-label">late default</span>
+              <pre><code>def connect(timeout=>default_timeout):
+    ...</code></pre>
+            </div>
+          </div>
+          <p>好处：签名直接说出真实默认值，<code>None</code> 可以重新成为普通业务值。</p>
+        </div>
+
+        <div class="pain">
+          <h3>痛点 2：私有 sentinel 让 API 像带了暗号</h3>
+          <p>当 <code>None</code> 也是合法值时，库作者常写一个私有 <code>object()</code> 当“没传”的暗号。</p>
+          <div class="compare">
+            <div>
+              <span class="compare-label">旧写法</span>
+              <pre><code>_MISSING = object()
+
+def open_resource(mode=_MISSING):
+    if mode is _MISSING:
+        mode = global_mode</code></pre>
+            </div>
+            <div>
+              <span class="compare-label">late default</span>
+              <pre><code>def open_resource(mode=>global_mode):
+    ...</code></pre>
+            </div>
+          </div>
+          <p>好处：少一个全局暗号，少一段样板判断，文档也更像人话。</p>
+        </div>
+
+        <div class="pain">
+          <h3>痛点 3：可变默认值的经典坑</h3>
+          <p><code>[]</code>、<code>{}</code> 这类默认值现在只创建一次，容易让多次调用意外共享同一个对象。</p>
+          <div class="compare">
+            <div>
+              <span class="compare-label">旧写法</span>
+              <pre><code>def add(item, target=None):
+    if target is None:
+        target = []
+    target.append(item)</code></pre>
+            </div>
+            <div>
+              <span class="compare-label">late default</span>
+              <pre><code>def add(item, target=>[]):
+    target.append(item)</code></pre>
+            </div>
+          </div>
+          <p>好处：每次省略参数都得到新的 list，同时签名保留“默认是空 list”的意图。</p>
+        </div>
+
+        <div class="pain">
+          <h3>痛点 4：默认值想依赖前面的参数</h3>
+          <p>有些默认值天然依赖同一次调用里的其他参数，例如上界默认取序列长度。</p>
+          <div class="compare">
+            <div>
+              <span class="compare-label">旧写法</span>
+              <pre><code>def bisect_right(a, x, lo=0, hi=None):
+    if hi is None:
+        hi = len(a)</code></pre>
+            </div>
+            <div>
+              <span class="compare-label">late default</span>
+              <pre><code>def bisect_right(a, x, lo=0, hi=>len(a)):
+    ...</code></pre>
+            </div>
+          </div>
+          <p>好处：默认值靠近参数本身，读签名就能看懂调用规则。</p>
+        </div>
+      </div>
+
+      <div class="note" style="margin-top: 18px;">
+        形象地说：现在的 <code>=</code> 像“函数出生时就把默认值装进背包”；<code>=></code> 像“函数出门执行时，发现调用者没给这个参数，才现场按说明配一个”。
+      </div>
+    </section>
+
+    <section>
+      <h2>真实代码例子：CPython 的单元测试 helper</h2>
+      <p>
+        CPython 自己的 importlib 测试里有一个 <code>run_test()</code> helper，用来创建一组临时模块文件，然后测试 finder 能不能找到目标模块。
+        它的真实默认逻辑是：如果调用者没有传 <code>create</code>，就默认创建和 <code>test</code> 同名的模块集合。
+      </p>
+
+      <div class="two-col">
+        <div>
+          <h3>现在的写法</h3>
+          <pre><code>def run_test(self, test, create=None, *, compile_=None, unlink=None):
+    if create is None:
+        create = {test}
+
+    with util.create_modules(*create) as mapping:
+        ...</code></pre>
+          <p>
+            这里 <code>None</code> 不是真正的业务默认值；它只是“调用者没传 <code>create</code>”的标记。
+            真正想表达的默认值其实是 <code>{test}</code>。
+          </p>
+        </div>
+
+        <div>
+          <h3>如果有 late default</h3>
+          <pre><code>def run_test(self, test, create=>{test}, *, compile_=None, unlink=None):
+    with util.create_modules(*create) as mapping:
+        ...</code></pre>
+          <p>
+            这样签名直接表达了测试 helper 的规则：
+            默认创建当前要查找的那个模块。调用者仍然可以显式传入其他集合，例如包测试会传 <code>{"pkg.__init__"}</code>。
+          </p>
+        </div>
+      </div>
+
+      <div class="note" style="margin-top: 18px;">
+        这个例子尤其适合解释 PEP 671：默认值 <code>{test}</code> 既是可变对象，又依赖前面的参数 <code>test</code>。
+        现有 <code>=</code> 不能写它；<code>=></code> 正好表达“没传时按本次调用的 <code>test</code> 现场构造一个 set”。
+      </div>
+
+      <p style="margin-top: 14px;">
+        来源：CPython 仓库 <code>Lib/test/test_importlib/source/test_finder.py</code> 的
+        <a href="https://github.com/python/cpython/blob/main/Lib/test/test_importlib/source/test_finder.py#L50-L60">FinderTests.run_test()</a>。
+      </p>
+    </section>
+
+    <section>
+      <h2>从源码到运行时的路径</h2>
+      <div class="flow">
+        <div class="step">
+          <strong>1. Token</strong>
+          <small>新增 <code>EQUALGREATER</code>，让 tokenizer 认识 <code>=></code>。</small>
+        </div>
+        <div class="step">
+          <strong>2. Grammar</strong>
+          <small><code>default</code> 接受 <code>=</code> 或 <code>=></code>，lambda 规则仍只接受 <code>=</code>。</small>
+        </div>
+        <div class="step">
+          <strong>3. AST</strong>
+          <small>新增表达式节点 <code>LateDefault(expr value)</code> 包住真正默认值表达式。</small>
+        </div>
+        <div class="step">
+          <strong>4. Compiler</strong>
+          <small>定义函数时写入私有 sentinel；函数入口生成 prologue 检查省略参数。</small>
+        </div>
+        <div class="step">
+          <strong>5. Runtime</strong>
+          <small>调用绑定参数时，sentinel 表示“可省略但还未计算”，prologue 再求值并存入 fast local。</small>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>修改重点</h2>
+      <table class="table">
+        <thead>
+          <tr>
+            <th>区域</th>
+            <th>做了什么</th>
+            <th>代表文件</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>语法和 token</td>
+            <td>新增 <code>=></code> token；函数参数默认值可以产生 <code>LateDefault</code> AST。</td>
+            <td><code>Grammar/Tokens</code>, <code>Grammar/python.gram</code>, <code>Parser/parser.c</code></td>
+          </tr>
+          <tr>
+            <td>AST</td>
+            <td>增加 <code>LateDefault</code> 节点，并让 validate、fold、unparse 都理解它。</td>
+            <td><code>Parser/Python.asdl</code>, <code>Python/Python-ast.c</code>, <code>Lib/_ast_unparse.py</code></td>
+          </tr>
+          <tr>
+            <td>符号表</td>
+            <td>普通默认值仍在外层作用域分析；late default 的表达式进入函数作用域分析。</td>
+            <td><code>Python/symtable.c</code></td>
+          </tr>
+          <tr>
+            <td>编译器</td>
+            <td>定义时默认值位置放 sentinel；函数入口生成 <code>IS_FAST_NULL</code> 检查和 late default 求值代码。</td>
+            <td><code>Python/codegen.c</code>, <code>Python/compile.c</code>, <code>Python/bytecodes.c</code></td>
+          </tr>
+          <tr>
+            <td>运行时</td>
+            <td>调用参数绑定阶段遇到 sentinel 不报缺参，而是保留 fast local 为空，交给 prologue 求值。</td>
+            <td><code>Python/ceval.c</code>, <code>Python/pylifecycle.c</code>, <code>Python/pystate.c</code></td>
+          </tr>
+          <tr>
+            <td>测试</td>
+            <td>覆盖运行时语义、AST、unparse、tokenize、非法语法和完整回归。</td>
+            <td><code>Lib/test/test_late_defaults.py</code>, <code>Lib/test/test_tokenize.py</code>, <code>Lib/test/test_ast/test_ast.py</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>为什么需要 sentinel</h2>
+      <p>
+        CPython 现有函数对象用 <code>__defaults__</code> / <code>__kwdefaults__</code> 保存默认值。
+        demo 版本没有新建完整 metadata 结构，而是把 late default 的槽位放一个解释器私有 sentinel。
+      </p>
+      <div class="note">
+        这意味着 introspection 里可能看见这个 sentinel，这是 demo 级限制；但它让调用绑定逻辑能复用现有默认值路径。
+      </div>
+    </section>
+
+    <section>
+      <h2>调用时到底发生了什么</h2>
+      <div class="two-col">
+        <div>
+          <h3>参数省略</h3>
+          <pre><code>def f(x=>[]):
+    return x
+
+f()</code></pre>
+          <ul>
+            <li>绑定参数时发现默认值是 sentinel。</li>
+            <li>不填入真实默认值，保持 <code>x</code> 的 fast local 为空。</li>
+            <li>函数入口 prologue 发现 <code>x</code> 为空，执行 <code>[]</code> 并 <code>STORE_FAST x</code>。</li>
+          </ul>
+        </div>
+        <div>
+          <h3>显式传参</h3>
+          <pre><code>def f(x=>[]):
+    return x
+
+f([1, 2])</code></pre>
+          <ul>
+            <li>绑定参数时 <code>x</code> 已有显式值。</li>
+            <li>prologue 检查到 <code>x</code> 不为空。</li>
+            <li>跳过 late default 表达式，用户传入的 list 原样使用。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>验证结果</h2>
+      <table class="table">
+        <thead>
+          <tr>
+            <th>验证项</th>
+            <th>结果</th>
+            <th>备注</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>本地构建</td>
+            <td><span class="ok">通过</span></td>
+            <td>本机缺少部分可选依赖模块，例如 <code>_ssl</code>、<code>_lzma</code>、<code>_zstd</code>。</td>
+          </tr>
+          <tr>
+            <td>本地定向测试</td>
+            <td><span class="ok">8/8 通过</span></td>
+            <td><code>test_late_defaults</code>、grammar、AST、tokenize、syntax、inspect、dis、embed。</td>
+          </tr>
+          <tr>
+            <td>远端构建</td>
+            <td><span class="ok">通过</span></td>
+            <td><code>ssh my-server</code>，aarch64 Linux，pydebug，114 modules checked，0 missing。</td>
+          </tr>
+          <tr>
+            <td>远端全量回归</td>
+            <td><span class="ok">通过</span></td>
+            <td><code>LD_LIBRARY_PATH=/opt/openssl-1.1.1w-vanilla/lib ./python -m test -j8</code>，468 OK，0 failures。</td>
+          </tr>
+          <tr>
+            <td>环境问题分类</td>
+            <td><span class="warn">已处理</span></td>
+            <td>系统 OpenSSL 1.1.1wa 导致 <code>test_ssl</code> 失败；切到 vanilla OpenSSL 后通过。</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>一句话结论</h2>
+      <p>
+        这个 demo 已经打通了 CPython 从 tokenizer、PEG parser、AST、symtable、compiler 到 ceval 参数绑定和函数入口 prologue 的完整链路。
+        远端全量回归最终通过，剩余限制主要是 demo 级 sentinel introspection 暴露，而不是语义或稳定性失败。
+      </p>
+      <p>
+        <span class="pill">普通 def 支持</span>
+        <span class="pill">调用时求值</span>
+        <span class="pill">函数作用域</span>
+        <span class="pill">全量回归通过</span>
+        <span class="pill">demo 级 introspection 限制</span>
+      </p>
+    </section>
+  </main>
+</body>
+</html>

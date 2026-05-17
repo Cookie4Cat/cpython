@@ -69,6 +69,7 @@ struct compiler_unit {
     int u_nfblocks;
     int u_in_inlined_comp;
     int u_in_conditional_block;
+    int u_in_late_default;
 
     _PyCompile_FBlockInfo u_fblock[CO_MAXBLOCKS];
 
@@ -653,6 +654,7 @@ _PyCompile_EnterScope(compiler *c, identifier name, int scope_type,
 
     u->u_nfblocks = 0;
     u->u_in_inlined_comp = 0;
+    u->u_in_late_default = 0;
     u->u_metadata.u_firstlineno = lineno;
     u->u_metadata.u_consts = PyDict_New();
     if (!u->u_metadata.u_consts) {
@@ -1316,6 +1318,18 @@ int
 _PyCompile_IsInInlinedComp(compiler *c)
 {
     return c->u->u_in_inlined_comp;
+}
+
+int
+_PyCompile_IsInLateDefault(compiler *c)
+{
+    return c->u->u_in_late_default;
+}
+
+void
+_PyCompile_SetInLateDefault(compiler *c, int value)
+{
+    c->u->u_in_late_default = value;
 }
 
 PyObject *

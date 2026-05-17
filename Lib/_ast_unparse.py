@@ -991,6 +991,14 @@ class Unparser(NodeVisitor):
             self.write(": ")
             self.traverse(node.annotation)
 
+    def _write_default(self, node):
+        if isinstance(node, LateDefault):
+            self.write("=>")
+            self.traverse(node.value)
+        else:
+            self.write("=")
+            self.traverse(node)
+
     def visit_arguments(self, node):
         first = True
         # normal arguments
@@ -1004,8 +1012,7 @@ class Unparser(NodeVisitor):
                 self.write(", ")
             self.traverse(a)
             if d:
-                self.write("=")
-                self.traverse(d)
+                self._write_default(d)
             if index == len(node.posonlyargs):
                 self.write(", /")
 
@@ -1028,8 +1035,7 @@ class Unparser(NodeVisitor):
                 self.write(", ")
                 self.traverse(a)
                 if d:
-                    self.write("=")
-                    self.traverse(d)
+                    self._write_default(d)
 
         # kwargs
         if node.kwarg:
@@ -1041,6 +1047,9 @@ class Unparser(NodeVisitor):
             if node.kwarg.annotation:
                 self.write(": ")
                 self.traverse(node.kwarg.annotation)
+
+    def visit_LateDefault(self, node):
+        self.traverse(node.value)
 
     def visit_keyword(self, node):
         if node.arg is None:

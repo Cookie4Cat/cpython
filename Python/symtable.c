@@ -1790,6 +1790,28 @@ has_kwonlydefaults(asdl_arg_seq *kwonlyargs, asdl_expr_seq *kw_defaults)
 }
 
 static int
+symtable_visit_defaults(struct symtable *st, asdl_expr_seq *defaults, int late)
+{
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(defaults); i++) {
+        expr_ty default_ = asdl_seq_GET(defaults, i);
+        if (default_ == NULL) {
+            continue;
+        }
+        int is_late = default_->kind == LateDefault_kind;
+        if (is_late != late) {
+            continue;
+        }
+        if (is_late) {
+            VISIT(st, expr, default_->v.LateDefault.value);
+        }
+        else {
+            VISIT(st, expr, default_);
+        }
+    }
+    return 1;
+}
+
+static int
 check_import_from(struct symtable *st, stmt_ty s)
 {
     assert(s->kind == ImportFrom_kind);
@@ -1832,10 +1854,12 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
     case FunctionDef_kind: {
         if (!symtable_add_def(st, s->v.FunctionDef.name, DEF_LOCAL, LOCATION(s)))
             return 0;
-        if (s->v.FunctionDef.args->defaults)
-            VISIT_SEQ(st, expr, s->v.FunctionDef.args->defaults);
-        if (s->v.FunctionDef.args->kw_defaults)
-            VISIT_SEQ_WITH_NULL(st, expr, s->v.FunctionDef.args->kw_defaults);
+        if (s->v.FunctionDef.args->defaults &&
+            !symtable_visit_defaults(st, s->v.FunctionDef.args->defaults, 0))
+            return 0;
+        if (s->v.FunctionDef.args->kw_defaults &&
+            !symtable_visit_defaults(st, s->v.FunctionDef.args->kw_defaults, 0))
+            return 0;
         if (s->v.FunctionDef.decorator_list)
             VISIT_SEQ(st, expr, s->v.FunctionDef.decorator_list);
         if (asdl_seq_LEN(s->v.FunctionDef.type_params) > 0) {
@@ -1872,6 +1896,10 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
         }
         Py_DECREF(new_ste);
         VISIT(st, arguments, s->v.FunctionDef.args);
+        if (!symtable_visit_defaults(st, s->v.FunctionDef.args->defaults, 1))
+            return 0;
+        if (!symtable_visit_defaults(st, s->v.FunctionDef.args->kw_defaults, 1))
+            return 0;
         VISIT_SEQ(st, stmt, s->v.FunctionDef.body);
         if (!symtable_exit_block(st))
             return 0;
@@ -2188,11 +2216,12 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
     case AsyncFunctionDef_kind: {
         if (!symtable_add_def(st, s->v.AsyncFunctionDef.name, DEF_LOCAL, LOCATION(s)))
             return 0;
-        if (s->v.AsyncFunctionDef.args->defaults)
-            VISIT_SEQ(st, expr, s->v.AsyncFunctionDef.args->defaults);
-        if (s->v.AsyncFunctionDef.args->kw_defaults)
-            VISIT_SEQ_WITH_NULL(st, expr,
-                                s->v.AsyncFunctionDef.args->kw_defaults);
+        if (s->v.AsyncFunctionDef.args->defaults &&
+            !symtable_visit_defaults(st, s->v.AsyncFunctionDef.args->defaults, 0))
+            return 0;
+        if (s->v.AsyncFunctionDef.args->kw_defaults &&
+            !symtable_visit_defaults(st, s->v.AsyncFunctionDef.args->kw_defaults, 0))
+            return 0;
         if (s->v.AsyncFunctionDef.decorator_list)
             VISIT_SEQ(st, expr, s->v.AsyncFunctionDef.decorator_list);
         if (asdl_seq_LEN(s->v.AsyncFunctionDef.type_params) > 0) {
@@ -2231,6 +2260,10 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
 
         st->st_cur->ste_coroutine = 1;
         VISIT(st, arguments, s->v.AsyncFunctionDef.args);
+        if (!symtable_visit_defaults(st, s->v.AsyncFunctionDef.args->defaults, 1))
+            return 0;
+        if (!symtable_visit_defaults(st, s->v.AsyncFunctionDef.args->kw_defaults, 1))
+            return 0;
         VISIT_SEQ(st, stmt, s->v.AsyncFunctionDef.body);
         if (!symtable_exit_block(st))
             return 0;
@@ -2409,20 +2442,29 @@ symtable_visit_expr(struct symtable *st, expr_ty e)
         VISIT(st, expr, e->v.UnaryOp.operand);
         break;
     case Lambda_kind: {
-        if (e->v.Lambda.args->defaults)
-            VISIT_SEQ(st, expr, e->v.Lambda.args->defaults);
-        if (e->v.Lambda.args->kw_defaults)
-            VISIT_SEQ_WITH_NULL(st, expr, e->v.Lambda.args->kw_defaults);
+        if (e->v.Lambda.args->defaults &&
+            !symtable_visit_defaults(st, e->v.Lambda.args->defaults, 0))
+            return 0;
+        if (e->v.Lambda.args->kw_defaults &&
+            !symtable_visit_defaults(st, e->v.Lambda.args->kw_defaults, 0))
+            return 0;
         if (!symtable_enter_block(st, &_Py_ID(lambda),
                                   FunctionBlock, (void *)e, LOCATION(e))) {
             return 0;
         }
         VISIT(st, arguments, e->v.Lambda.args);
+        if (!symtable_visit_defaults(st, e->v.Lambda.args->defaults, 1))
+            return 0;
+        if (!symtable_visit_defaults(st, e->v.Lambda.args->kw_defaults, 1))
+            return 0;
         VISIT(st, expr, e->v.Lambda.body);
         if (!symtable_exit_block(st))
             return 0;
         break;
     }
+    case LateDefault_kind:
+        VISIT(st, expr, e->v.LateDefault.value);
+        break;
     case IfExp_kind:
         VISIT(st, expr, e->v.IfExp.test);
         VISIT(st, expr, e->v.IfExp.body);

@@ -319,6 +319,16 @@
             break;
         }
 
+        case _IS_FAST_NULL: {
+            _PyStackRef res;
+            oparg = CURRENT_OPARG();
+            res = PyStackRef_IsNull(GETLOCAL(oparg)) ? PyStackRef_True : PyStackRef_False;
+            stack_pointer[0] = res;
+            stack_pointer += 1;
+            assert(WITHIN_STACK_BOUNDS());
+            break;
+        }
+
         /* _LOAD_CONST is not a viable micro-op for tier 2 because it uses the 'this_instr' variable */
 
         case _LOAD_CONST_MORTAL: {

@@ -96,6 +96,8 @@
      - ``"@="``
    * - .. data:: RARROW
      - ``"->"``
+   * - .. data:: EQUALGREATER
+     - ``"=>"``
    * - .. data:: ELLIPSIS
      - ``"..."``
    * - .. data:: COLONEQUAL

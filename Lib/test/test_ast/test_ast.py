@@ -1566,6 +1566,10 @@ Module(
         self.assertEqual(ast.dump(node, annotate_fields=False),
             "arguments()",
         )
+        node = ast.parse("def f(x=>1): pass").body[0].args
+        self.assertEqual(ast.dump(node, annotate_fields=False),
+            "arguments([], [arg('x')], defaults=[LateDefault(Constant(1))])",
+        )
         # Classes:
         node = ast.ClassDef(
             'T',

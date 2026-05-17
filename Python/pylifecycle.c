@@ -817,6 +817,10 @@ pycore_init_builtins(PyThreadState *tstate)
     interp->common_consts[CONSTANT_BUILTIN_TUPLE] = (PyObject*)&PyTuple_Type;
     interp->common_consts[CONSTANT_BUILTIN_ALL] = all;
     interp->common_consts[CONSTANT_BUILTIN_ANY] = any;
+    interp->common_consts[CONSTANT_LATE_DEFAULT] = PyObject_CallNoArgs((PyObject *)&PyBaseObject_Type);
+    if (interp->common_consts[CONSTANT_LATE_DEFAULT] == NULL) {
+        goto error;
+    }
 
     for (int i=0; i < NUM_COMMON_CONSTANTS; i++) {
         assert(interp->common_consts[i] != NULL);

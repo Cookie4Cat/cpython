@@ -71,6 +71,7 @@ typedef struct _PyCompiler compiler;
 #define SYMTABLE_ENTRY(C) _PyCompile_SymtableEntry(C)
 #define OPTIMIZATION_LEVEL(C) _PyCompile_OptimizationLevel(C)
 #define IS_INTERACTIVE_TOP_LEVEL(C) _PyCompile_IsInteractiveTopLevel(C)
+#define IN_LATE_DEFAULT(C) _PyCompile_IsInLateDefault(C)
 #define SCOPE_TYPE(C) _PyCompile_ScopeType(C)
 #define QUALNAME(C) _PyCompile_Qualname(C)
 #define METADATA(C) _PyCompile_Metadata(C)
@@ -1005,7 +1006,12 @@ codegen_kwonlydefaults(compiler *c, location loc,
                 return ERROR;
             }
             ADDOP_LOAD_CONST_NEW(c, loc, mangled);
-            VISIT(c, expr, default_);
+            if (default_->kind == LateDefault_kind) {
+                ADDOP_I(c, loc, LOAD_COMMON_CONSTANT, CONSTANT_LATE_DEFAULT);
+            }
+            else {
+                VISIT(c, expr, default_);
+            }
         }
     }
     if (default_count) {
@@ -1146,8 +1152,81 @@ static int
 codegen_defaults(compiler *c, arguments_ty args,
                         location loc)
 {
-    VISIT_SEQ(c, expr, args->defaults);
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(args->defaults); i++) {
+        expr_ty default_ = asdl_seq_GET(args->defaults, i);
+        if (default_->kind == LateDefault_kind) {
+            ADDOP_I(c, loc, LOAD_COMMON_CONSTANT, CONSTANT_LATE_DEFAULT);
+        }
+        else {
+            VISIT(c, expr, default_);
+        }
+    }
     ADDOP_I(c, loc, BUILD_TUPLE, asdl_seq_LEN(args->defaults));
+    return SUCCESS;
+}
+
+static bool
+codegen_default_is_late(expr_ty default_)
+{
+    return default_ != NULL && default_->kind == LateDefault_kind;
+}
+
+static bool
+codegen_defaults_have_late(asdl_expr_seq *defaults)
+{
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(defaults); i++) {
+        if (codegen_default_is_late(asdl_seq_GET(defaults, i))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+codegen_arguments_have_late_defaults(arguments_ty args)
+{
+    return codegen_defaults_have_late(args->defaults) ||
+           codegen_defaults_have_late(args->kw_defaults);
+}
+
+static int
+codegen_late_default_for_arg(compiler *c, Py_ssize_t arg_index, expr_ty default_)
+{
+    assert(default_->kind == LateDefault_kind);
+    location loc = LOC(default_);
+    NEW_JUMP_TARGET_LABEL(c, supplied);
+    ADDOP_I(c, loc, IS_FAST_NULL, arg_index);
+    ADDOP_JUMP(c, loc, POP_JUMP_IF_FALSE, supplied);
+    int old_in_late_default = IN_LATE_DEFAULT(c);
+    _PyCompile_SetInLateDefault(c, 1);
+    int ret = codegen_visit_expr(c, default_->v.LateDefault.value);
+    _PyCompile_SetInLateDefault(c, old_in_late_default);
+    RETURN_IF_ERROR(ret);
+    ADDOP_I(c, loc, STORE_FAST, arg_index);
+    USE_LABEL(c, supplied);
+    return SUCCESS;
+}
+
+static int
+codegen_late_defaults(compiler *c, arguments_ty args)
+{
+    Py_ssize_t pos_argcount = asdl_seq_LEN(args->posonlyargs) + asdl_seq_LEN(args->args);
+    Py_ssize_t pos_default_count = asdl_seq_LEN(args->defaults);
+    Py_ssize_t first_default = pos_argcount - pos_default_count;
+
+    for (Py_ssize_t i = 0; i < pos_default_count; i++) {
+        expr_ty default_ = asdl_seq_GET(args->defaults, i);
+        if (codegen_default_is_late(default_)) {
+            RETURN_IF_ERROR(codegen_late_default_for_arg(c, first_default + i, default_));
+        }
+    }
+
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(args->kw_defaults); i++) {
+        expr_ty default_ = asdl_seq_GET(args->kw_defaults, i);
+        if (codegen_default_is_late(default_)) {
+            RETURN_IF_ERROR(codegen_late_default_for_arg(c, pos_argcount + i, default_));
+        }
+    }
     return SUCCESS;
 }
 
@@ -1339,10 +1418,17 @@ codegen_function_body(compiler *c, stmt_ty s, int is_async, Py_ssize_t funcflags
         .u_posonlyargcount = asdl_seq_LEN(args->posonlyargs),
         .u_kwonlyargcount = asdl_seq_LEN(args->kwonlyargs),
     };
+    location loc = LOC(s);
     RETURN_IF_ERROR(
         codegen_enter_scope(c, name, scope_type, (void *)s, firstlineno, NULL, &umd));
 
     PySTEntryObject *ste = SYMTABLE_ENTRY(c);
+    if (codegen_arguments_have_late_defaults(args) && ste->ste_generator) {
+        _PyCompile_Error(c, loc,
+                         "late-bound defaults are not supported for generator functions in this demo");
+        _PyCompile_ExitScope(c);
+        return ERROR;
+    }
     Py_ssize_t first_instr = 0;
     if (ste->ste_has_docstring) {
         PyObject *docstring = _PyAST_GetDocString(body);
@@ -1366,6 +1452,10 @@ codegen_function_body(compiler *c, stmt_ty s, int is_async, Py_ssize_t funcflags
         RETURN_IF_ERROR(
             _PyCompile_PushFBlock(c, NO_LOCATION, COMPILE_FBLOCK_STOP_ITERATION,
                                   start, NO_LABEL, NULL));
+    }
+
+    if (codegen_arguments_have_late_defaults(args)) {
+        RETURN_IF_ERROR_IN_SCOPE(c, codegen_late_defaults(c, args));
     }
 
     for (Py_ssize_t i = first_instr; i < asdl_seq_LEN(body); i++) {
@@ -1425,6 +1515,10 @@ codegen_function(compiler *c, stmt_ty s, int is_async)
     location loc = LOC(s);
 
     int is_generic = asdl_seq_LEN(type_params) > 0;
+    if (is_async && codegen_arguments_have_late_defaults(args)) {
+        return _PyCompile_Error(c, loc,
+                                "late-bound defaults are not supported for async functions in this demo");
+    }
 
     funcflags = codegen_default_arguments(c, loc, args);
     RETURN_IF_ERROR(funcflags);
@@ -2004,6 +2098,10 @@ codegen_lambda(compiler *c, expr_ty e)
     assert(e->kind == Lambda_kind);
 
     location loc = LOC(e);
+    if (codegen_arguments_have_late_defaults(args)) {
+        return _PyCompile_Error(c, loc,
+                                "late-bound defaults are not supported for lambdas in this demo");
+    }
     funcflags = codegen_default_arguments(c, loc, args);
     RETURN_IF_ERROR(funcflags);
 
@@ -3236,7 +3334,7 @@ codegen_nameop(compiler *c, location loc,
         break;
     case COMPILE_OP_FAST:
         switch (ctx) {
-        case Load: op = LOAD_FAST; break;
+        case Load: op = IN_LATE_DEFAULT(c) ? LOAD_FAST_CHECK : LOAD_FAST; break;
         case Store: op = STORE_FAST; break;
         case Del: op = DELETE_FAST; break;
         }
@@ -5199,6 +5297,9 @@ codegen_visit_expr(compiler *c, expr_ty e)
         break;
     case Lambda_kind:
         return codegen_lambda(c, e);
+    case LateDefault_kind:
+        return _PyCompile_Error(c, loc,
+                                "late-bound default expression is only valid in a function signature");
     case IfExp_kind:
         return codegen_ifexp(c, e);
     case Dict_kind:
