@@ -2158,6 +2158,63 @@ class BufferedWriterTest(unittest.TestCase, CommonBufferedTests):
 class CBufferedWriterTest(BufferedWriterTest, SizeofTest):
     tp = io.BufferedWriter
 
+    def test_reentrant_seek_close_during_index_flush_crash(self):
+        class PartialWriterRaw(self.RawIOBase):
+            def __init__(self):
+                super().__init__()
+                self.calls = 0
+
+            def writable(self):
+                return True
+
+            def seekable(self):
+                return True
+
+            def seek(self, pos, whence=0):
+                return 0
+
+            def tell(self):
+                return 0
+
+            def write(self, buf):
+                self.calls += 1
+                if self.calls == 1:
+                    return len(buf) - 1
+                if self.calls == 2:
+                    raise BlockingIOError
+                buf.tobytes()
+                return len(buf)
+
+        raw = PartialWriterRaw()
+        bufio = self.tp(raw)
+        bufio.write(b"ABCD")
+
+        class CloseDuringIndex:
+            def __index__(self):
+                try:
+                    bufio.close()
+                except Exception:
+                    pass
+                return 0
+
+        with self.assertRaisesRegex(ValueError, "seek of closed file"):
+            bufio.seek(CloseDuringIndex())
+        self.assertEqual(raw.calls, 2)
+
+    def test_reentrant_seek_detach_during_index(self):
+        raw = self.MockRawIO()
+        bufio = self.tp(raw)
+        bufio.write(b"ABCD")
+
+        class DetachDuringIndex:
+            def __index__(self):
+                bufio.detach()
+                return 0
+
+        with self.assertRaisesRegex(ValueError, "raw stream has been detached"):
+            bufio.seek(DetachDuringIndex())
+        self.assertEqual(raw._write_stack, [b"ABCD"])
+
     def test_initialization(self):
         rawio = self.MockRawIO()
         bufio = self.tp(rawio)

@@ -1,0 +1,2 @@
+Fix a crash in buffered binary streams when a ``seek()`` offset conversion
+closed or detached the stream before the buffered operation resumed.
