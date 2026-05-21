@@ -996,14 +996,19 @@ class Unparser(NodeVisitor):
         # normal arguments
         all_args = node.posonlyargs + node.args
         defaults = [None] * (len(all_args) - len(node.defaults)) + node.defaults
-        for index, elements in enumerate(zip(all_args, defaults), 1):
-            a, d = elements
+        late_defaults = [None] * (len(all_args) - len(node.defaults))
+        late_defaults += getattr(node, "late_defaults", [])
+        for index, elements in enumerate(zip(all_args, defaults, late_defaults), 1):
+            a, d, late_d = elements
             if first:
                 first = False
             else:
                 self.write(", ")
             self.traverse(a)
-            if d:
+            if late_d is not None:
+                self.write("=>")
+                self.traverse(late_d)
+            elif d:
                 self.write("=")
                 self.traverse(d)
             if index == len(node.posonlyargs):

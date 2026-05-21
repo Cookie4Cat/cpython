@@ -1825,6 +1825,27 @@ maybe_set_ste_coroutine_for_module(struct symtable *st, stmt_ty s)
 }
 
 static int
+symtable_visit_early_defaults(struct symtable *st, arguments_ty args)
+{
+    if (!args->defaults) {
+        return 1;
+    }
+    Py_ssize_t late_default_count = args->late_defaults ?
+        asdl_seq_LEN(args->late_defaults) : 0;
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(args->defaults); i++) {
+        if (late_default_count &&
+            asdl_seq_GET(args->late_defaults, i) != NULL) {
+            continue;
+        }
+        expr_ty elt = (expr_ty)asdl_seq_GET(args->defaults, i);
+        if (!symtable_visit_expr(st, elt)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
 symtable_visit_stmt(struct symtable *st, stmt_ty s)
 {
     ENTER_RECURSIVE();
@@ -1832,8 +1853,9 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
     case FunctionDef_kind: {
         if (!symtable_add_def(st, s->v.FunctionDef.name, DEF_LOCAL, LOCATION(s)))
             return 0;
-        if (s->v.FunctionDef.args->defaults)
-            VISIT_SEQ(st, expr, s->v.FunctionDef.args->defaults);
+        if (!symtable_visit_early_defaults(st, s->v.FunctionDef.args)) {
+            return 0;
+        }
         if (s->v.FunctionDef.args->kw_defaults)
             VISIT_SEQ_WITH_NULL(st, expr, s->v.FunctionDef.args->kw_defaults);
         if (s->v.FunctionDef.decorator_list)
@@ -1872,6 +1894,9 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
         }
         Py_DECREF(new_ste);
         VISIT(st, arguments, s->v.FunctionDef.args);
+        if (s->v.FunctionDef.args->late_defaults) {
+            VISIT_SEQ_WITH_NULL(st, expr, s->v.FunctionDef.args->late_defaults);
+        }
         VISIT_SEQ(st, stmt, s->v.FunctionDef.body);
         if (!symtable_exit_block(st))
             return 0;
@@ -2188,8 +2213,9 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
     case AsyncFunctionDef_kind: {
         if (!symtable_add_def(st, s->v.AsyncFunctionDef.name, DEF_LOCAL, LOCATION(s)))
             return 0;
-        if (s->v.AsyncFunctionDef.args->defaults)
-            VISIT_SEQ(st, expr, s->v.AsyncFunctionDef.args->defaults);
+        if (!symtable_visit_early_defaults(st, s->v.AsyncFunctionDef.args)) {
+            return 0;
+        }
         if (s->v.AsyncFunctionDef.args->kw_defaults)
             VISIT_SEQ_WITH_NULL(st, expr,
                                 s->v.AsyncFunctionDef.args->kw_defaults);
@@ -2231,6 +2257,9 @@ symtable_visit_stmt(struct symtable *st, stmt_ty s)
 
         st->st_cur->ste_coroutine = 1;
         VISIT(st, arguments, s->v.AsyncFunctionDef.args);
+        if (s->v.AsyncFunctionDef.args->late_defaults) {
+            VISIT_SEQ_WITH_NULL(st, expr, s->v.AsyncFunctionDef.args->late_defaults);
+        }
         VISIT_SEQ(st, stmt, s->v.AsyncFunctionDef.body);
         if (!symtable_exit_block(st))
             return 0;
@@ -2409,8 +2438,9 @@ symtable_visit_expr(struct symtable *st, expr_ty e)
         VISIT(st, expr, e->v.UnaryOp.operand);
         break;
     case Lambda_kind: {
-        if (e->v.Lambda.args->defaults)
-            VISIT_SEQ(st, expr, e->v.Lambda.args->defaults);
+        if (!symtable_visit_early_defaults(st, e->v.Lambda.args)) {
+            return 0;
+        }
         if (e->v.Lambda.args->kw_defaults)
             VISIT_SEQ_WITH_NULL(st, expr, e->v.Lambda.args->kw_defaults);
         if (!symtable_enter_block(st, &_Py_ID(lambda),
@@ -2418,6 +2448,9 @@ symtable_visit_expr(struct symtable *st, expr_ty e)
             return 0;
         }
         VISIT(st, arguments, e->v.Lambda.args);
+        if (e->v.Lambda.args->late_defaults) {
+            VISIT_SEQ_WITH_NULL(st, expr, e->v.Lambda.args->late_defaults);
+        }
         VISIT(st, expr, e->v.Lambda.body);
         if (!symtable_exit_block(st))
             return 0;

@@ -234,7 +234,7 @@ static int
 append_ast_args(PyUnicodeWriter *writer, arguments_ty args)
 {
     bool first;
-    Py_ssize_t i, di, arg_count, posonlyarg_count, default_count;
+    Py_ssize_t i, di, arg_count, posonlyarg_count, default_count, late_default_count;
 
     first = true;
 
@@ -242,6 +242,7 @@ append_ast_args(PyUnicodeWriter *writer, arguments_ty args)
     posonlyarg_count = asdl_seq_LEN(args->posonlyargs);
     arg_count = asdl_seq_LEN(args->args);
     default_count = asdl_seq_LEN(args->defaults);
+    late_default_count = args->late_defaults ? asdl_seq_LEN(args->late_defaults) : 0;
     for (i = 0; i < posonlyarg_count + arg_count; i++) {
         APPEND_STR_IF_NOT_FIRST(", ");
         if (i < posonlyarg_count){
@@ -252,8 +253,16 @@ append_ast_args(PyUnicodeWriter *writer, arguments_ty args)
 
         di = i - posonlyarg_count - arg_count + default_count;
         if (di >= 0) {
-            APPEND_CHAR('=');
-            APPEND_EXPR((expr_ty)asdl_seq_GET(args->defaults, di), PR_TEST);
+            expr_ty late_default = late_default_count == default_count ?
+                (expr_ty)asdl_seq_GET(args->late_defaults, di) : NULL;
+            if (late_default) {
+                APPEND_STR("=>");
+                APPEND_EXPR(late_default, PR_TEST);
+            }
+            else {
+                APPEND_CHAR('=');
+                APPEND_EXPR((expr_ty)asdl_seq_GET(args->defaults, di), PR_TEST);
+            }
         }
         if (posonlyarg_count && i + 1 == posonlyarg_count) {
             APPEND_STR(", /");

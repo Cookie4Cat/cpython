@@ -96,6 +96,8 @@
      - ``"@="``
    * - .. data:: RARROW
      - ``"->"``
+   * - .. data:: FATARROW
+     - ``"=>"``
    * - .. data:: ELLIPSIS
      - ``"..."``
    * - .. data:: COLONEQUAL

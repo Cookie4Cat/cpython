@@ -145,12 +145,21 @@ validate_arguments(arguments_ty args)
         PyErr_SetString(PyExc_ValueError, "more positional defaults than args on arguments");
         return 0;
     }
+    if (args->late_defaults &&
+        asdl_seq_LEN(args->late_defaults) != 0 &&
+        asdl_seq_LEN(args->late_defaults) != asdl_seq_LEN(args->defaults)) {
+        PyErr_SetString(PyExc_ValueError, "length of late_defaults is not the same as "
+                        "defaults on arguments");
+        return 0;
+    }
     if (asdl_seq_LEN(args->kw_defaults) != asdl_seq_LEN(args->kwonlyargs)) {
         PyErr_SetString(PyExc_ValueError, "length of kwonlyargs is not the same as "
                         "kw_defaults on arguments");
         return 0;
     }
-    return validate_exprs(args->defaults, Load, 0) && validate_exprs(args->kw_defaults, Load, 1);
+    return validate_exprs(args->defaults, Load, 0) &&
+           (!args->late_defaults || validate_exprs(args->late_defaults, Load, 1)) &&
+           validate_exprs(args->kw_defaults, Load, 1);
 }
 
 static int

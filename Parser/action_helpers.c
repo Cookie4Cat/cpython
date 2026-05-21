@@ -426,9 +426,9 @@ _PyPegen_get_patterns(Parser *p, asdl_seq *seq)
     return new_seq;
 }
 
-/* Constructs a NameDefaultPair */
-NameDefaultPair *
-_PyPegen_name_default_pair(Parser *p, arg_ty arg, expr_ty value, Token *tc)
+static NameDefaultPair *
+_PyPegen_name_default_pair_internal(Parser *p, arg_ty arg, expr_ty value,
+                                    Token *tc, int is_late)
 {
     NameDefaultPair *a = _PyArena_Malloc(p->arena, sizeof(NameDefaultPair));
     if (!a) {
@@ -436,7 +436,22 @@ _PyPegen_name_default_pair(Parser *p, arg_ty arg, expr_ty value, Token *tc)
     }
     a->arg = _PyPegen_add_type_comment_to_arg(p, arg, tc);
     a->value = value;
+    a->is_late = is_late;
     return a;
+}
+
+/* Constructs a NameDefaultPair */
+NameDefaultPair *
+_PyPegen_name_default_pair(Parser *p, arg_ty arg, expr_ty value, Token *tc)
+{
+    return _PyPegen_name_default_pair_internal(p, arg, value, tc, 0);
+}
+
+/* Constructs a NameDefaultPair for a late-bound default */
+NameDefaultPair *
+_PyPegen_name_late_default_pair(Parser *p, arg_ty arg, expr_ty value, Token *tc)
+{
+    return _PyPegen_name_default_pair_internal(p, arg, value, tc, 1);
 }
 
 /* Constructs a SlashWithDefault */
@@ -513,6 +528,21 @@ _get_defaults(Parser *p, asdl_seq *names_with_defaults)
     for (Py_ssize_t i = 0; i < len; i++) {
         NameDefaultPair *pair = asdl_seq_GET_UNTYPED(names_with_defaults, i);
         asdl_seq_SET(seq, i, pair->value);
+    }
+    return seq;
+}
+
+static asdl_expr_seq *
+_get_late_defaults(Parser *p, asdl_seq *names_with_defaults)
+{
+    Py_ssize_t len = asdl_seq_LEN(names_with_defaults);
+    asdl_expr_seq *seq = _Py_asdl_expr_seq_new(len, p->arena);
+    if (!seq) {
+        return NULL;
+    }
+    for (Py_ssize_t i = 0; i < len; i++) {
+        NameDefaultPair *pair = asdl_seq_GET_UNTYPED(names_with_defaults, i);
+        asdl_seq_SET(seq, i, pair->is_late ? pair->value : NULL);
     }
     return seq;
 }
@@ -608,6 +638,39 @@ _make_posdefaults(Parser *p,
 }
 
 static int
+_make_poslate_defaults(Parser *p,
+                       SlashWithDefault *slash_with_default,
+                       asdl_seq *names_with_default,
+                       asdl_expr_seq **poslate_defaults)
+{
+    if (slash_with_default != NULL && names_with_default != NULL) {
+        asdl_expr_seq *slash_late =
+                _get_late_defaults(p, slash_with_default->names_with_defaults);
+        if (!slash_late) {
+            return -1;
+        }
+        asdl_expr_seq *names_late = _get_late_defaults(p, names_with_default);
+        if (!names_late) {
+            return -1;
+        }
+        *poslate_defaults = (asdl_expr_seq*)_PyPegen_join_sequences(
+                p,
+                (asdl_seq*)slash_late,
+                (asdl_seq*)names_late);
+    }
+    else if (slash_with_default == NULL && names_with_default != NULL) {
+        *poslate_defaults = _get_late_defaults(p, names_with_default);
+    }
+    else if (slash_with_default != NULL && names_with_default == NULL) {
+        *poslate_defaults = _get_late_defaults(p, slash_with_default->names_with_defaults);
+    }
+    else {
+        *poslate_defaults = _Py_asdl_expr_seq_new(0, p->arena);
+    }
+    return *poslate_defaults == NULL ? -1 : 0;
+}
+
+static int
 _make_kwargs(Parser *p, StarEtc *star_etc,
              asdl_arg_seq **kwonlyargs,
              asdl_expr_seq **kwdefaults) {
@@ -657,6 +720,11 @@ _PyPegen_make_arguments(Parser *p, asdl_arg_seq *slash_without_default,
         return NULL;
     }
 
+    asdl_expr_seq *poslate_defaults;
+    if (_make_poslate_defaults(p, slash_with_default, names_with_default, &poslate_defaults) == -1) {
+        return NULL;
+    }
+
     arg_ty vararg = NULL;
     if (star_etc != NULL && star_etc->vararg != NULL) {
         vararg = star_etc->vararg;
@@ -674,7 +742,8 @@ _PyPegen_make_arguments(Parser *p, asdl_arg_seq *slash_without_default,
     }
 
     return _PyAST_arguments(posonlyargs, posargs, vararg, kwonlyargs,
-                            kwdefaults, kwarg, posdefaults, p->arena);
+                            kwdefaults, kwarg, posdefaults, poslate_defaults,
+                            p->arena);
 }
 
 
@@ -695,6 +764,10 @@ _PyPegen_empty_arguments(Parser *p)
     if (!posdefaults) {
         return NULL;
     }
+    asdl_expr_seq *poslate_defaults = _Py_asdl_expr_seq_new(0, p->arena);
+    if (!poslate_defaults) {
+        return NULL;
+    }
     asdl_arg_seq *kwonlyargs = _Py_asdl_arg_seq_new(0, p->arena);
     if (!kwonlyargs) {
         return NULL;
@@ -705,7 +778,8 @@ _PyPegen_empty_arguments(Parser *p)
     }
 
     return _PyAST_arguments(posonlyargs, posargs, NULL, kwonlyargs,
-                            kwdefaults, NULL, posdefaults, p->arena);
+                            kwdefaults, NULL, posdefaults, poslate_defaults,
+                            p->arena);
 }
 
 /* Encapsulates the value of an operator_ty into an AugOperator struct */

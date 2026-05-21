@@ -664,6 +664,9 @@ astfold_arguments(arguments_ty node_, PyArena *ctx_, _PyASTPreprocessState *stat
     CALL_SEQ(astfold_expr, expr, node_->kw_defaults);
     CALL_OPT(astfold_arg, arg_ty, node_->kwarg);
     CALL_SEQ(astfold_expr, expr, node_->defaults);
+    if (node_->late_defaults) {
+        CALL_SEQ(astfold_expr, expr, node_->late_defaults);
+    }
     return 1;
 }
 

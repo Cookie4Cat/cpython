@@ -14,6 +14,7 @@
 #include "pycore_object.h"           // _PyObject_IsUniquelyReferenced
 #include "pycore_pystate.h"          // _PyInterpreterState_GET()
 #include "pycore_setobject.h"        // _PySet_NextEntryRef()
+#include "pycore_typevarobject.h"    // _Py_NoDefaultStruct
 #include "pycore_unicodeobject.h"    // _PyUnicode_InternImmortal()
 
 #include "marshal.h"                 // Py_MARSHAL_VERSION
@@ -60,6 +61,7 @@ module marshal
 #define TYPE_TRUE               'T'
 #define TYPE_STOPITER           'S'
 #define TYPE_ELLIPSIS           '.'
+#define TYPE_NODEFAULT          'D'
 #define TYPE_BINARY_FLOAT       'g'  // Version 0 uses TYPE_FLOAT instead.
 #define TYPE_BINARY_COMPLEX     'y'  // Version 0 uses TYPE_COMPLEX instead.
 #define TYPE_LONG               'l'  // See also TYPE_INT.
@@ -452,6 +454,9 @@ w_object(PyObject *v, WFILE *p)
     }
     else if (v == Py_Ellipsis) {
         w_byte(TYPE_ELLIPSIS, p);
+    }
+    else if (v == &_Py_NoDefaultStruct) {
+        w_byte(TYPE_NODEFAULT, p);
     }
     else if (v == Py_False) {
         w_byte(TYPE_FALSE, p);
@@ -1176,6 +1181,10 @@ r_object(RFILE *p)
 
     case TYPE_ELLIPSIS:
         retval = Py_Ellipsis;
+        break;
+
+    case TYPE_NODEFAULT:
+        retval = Py_NewRef(&_Py_NoDefaultStruct);
         break;
 
     case TYPE_FALSE:

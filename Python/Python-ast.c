@@ -234,6 +234,7 @@ void _PyAST_Fini(PyInterpreterState *interp)
     Py_CLEAR(state->kwd_attrs);
     Py_CLEAR(state->kwd_patterns);
     Py_CLEAR(state->kwonlyargs);
+    Py_CLEAR(state->late_defaults);
     Py_CLEAR(state->left);
     Py_CLEAR(state->level);
     Py_CLEAR(state->lineno);
@@ -338,6 +339,7 @@ static int init_identifiers(struct ast_state *state)
     if ((state->kwd_attrs = PyUnicode_InternFromString("kwd_attrs")) == NULL) return -1;
     if ((state->kwd_patterns = PyUnicode_InternFromString("kwd_patterns")) == NULL) return -1;
     if ((state->kwonlyargs = PyUnicode_InternFromString("kwonlyargs")) == NULL) return -1;
+    if ((state->late_defaults = PyUnicode_InternFromString("late_defaults")) == NULL) return -1;
     if ((state->left = PyUnicode_InternFromString("left")) == NULL) return -1;
     if ((state->level = PyUnicode_InternFromString("level")) == NULL) return -1;
     if ((state->lineno = PyUnicode_InternFromString("lineno")) == NULL) return -1;
@@ -703,6 +705,7 @@ static const char * const arguments_fields[]={
     "kw_defaults",
     "kwarg",
     "defaults",
+    "late_defaults",
 };
 static PyObject* ast2obj_arg(struct ast_state *state, void*);
 static const char * const arg_attributes[] = {
@@ -4370,6 +4373,22 @@ add_ast_annotations(struct ast_state *state)
             return 0;
         }
     }
+    {
+        PyObject *type = state->expr_type;
+        type = Py_GenericAlias((PyObject *)&PyList_Type, type);
+        cond = type != NULL;
+        if (!cond) {
+            Py_DECREF(arguments_annotations);
+            return 0;
+        }
+        cond = PyDict_SetItemString(arguments_annotations, "late_defaults",
+                                    type) == 0;
+        Py_DECREF(type);
+        if (!cond) {
+            Py_DECREF(arguments_annotations);
+            return 0;
+        }
+    }
     cond = PyObject_SetAttrString(state->arguments_type, "_field_types",
                                   arguments_annotations) == 0;
     if (!cond) {
@@ -6812,8 +6831,8 @@ init_types(void *arg)
     if (PyObject_SetAttr(state->ExceptHandler_type, state->name, Py_None) == -1)
         return -1;
     state->arguments_type = make_type(state, "arguments", state->AST_type,
-                                      arguments_fields, 7,
-        "arguments(arg* posonlyargs, arg* args, arg? vararg, arg* kwonlyargs, expr?* kw_defaults, arg? kwarg, expr* defaults)");
+                                      arguments_fields, 8,
+        "arguments(arg* posonlyargs, arg* args, arg? vararg, arg* kwonlyargs, expr?* kw_defaults, arg? kwarg, expr* defaults, expr?* late_defaults)");
     if (!state->arguments_type) return -1;
     if (add_attributes(state, state->arguments_type, NULL, 0) < 0) return -1;
     if (PyObject_SetAttr(state->arguments_type, state->vararg, Py_None) == -1)
@@ -8513,8 +8532,8 @@ _PyAST_ExceptHandler(expr_ty type, identifier name, asdl_stmt_seq * body, int
 arguments_ty
 _PyAST_arguments(asdl_arg_seq * posonlyargs, asdl_arg_seq * args, arg_ty
                  vararg, asdl_arg_seq * kwonlyargs, asdl_expr_seq *
-                 kw_defaults, arg_ty kwarg, asdl_expr_seq * defaults, PyArena
-                 *arena)
+                 kw_defaults, arg_ty kwarg, asdl_expr_seq * defaults,
+                 asdl_expr_seq * late_defaults, PyArena *arena)
 {
     arguments_ty p;
     p = (arguments_ty)_PyArena_Malloc(arena, sizeof(*p));
@@ -8527,6 +8546,7 @@ _PyAST_arguments(asdl_arg_seq * posonlyargs, asdl_arg_seq * args, arg_ty
     p->kw_defaults = kw_defaults;
     p->kwarg = kwarg;
     p->defaults = defaults;
+    p->late_defaults = late_defaults;
     return p;
 }
 
@@ -10332,6 +10352,11 @@ ast2obj_arguments(struct ast_state *state, void* _o)
     value = ast2obj_list(state, (asdl_seq*)o->defaults, ast2obj_expr);
     if (!value) goto failed;
     if (PyObject_SetAttr(result, state->defaults, value) == -1)
+        goto failed;
+    Py_DECREF(value);
+    value = ast2obj_list(state, (asdl_seq*)o->late_defaults, ast2obj_expr);
+    if (!value) goto failed;
+    if (PyObject_SetAttr(result, state->late_defaults, value) == -1)
         goto failed;
     Py_DECREF(value);
     Py_LeaveRecursiveCall();
@@ -16308,6 +16333,7 @@ obj2ast_arguments(struct ast_state *state, PyObject* obj, arguments_ty* out,
     asdl_expr_seq* kw_defaults;
     arg_ty kwarg;
     asdl_expr_seq* defaults;
+    asdl_expr_seq* late_defaults;
 
     if (PyObject_GetOptionalAttr(obj, state->posonlyargs, &tmp) < 0) {
         return -1;
@@ -16533,8 +16559,46 @@ obj2ast_arguments(struct ast_state *state, PyObject* obj, arguments_ty* out,
         }
         Py_CLEAR(tmp);
     }
+    if (PyObject_GetOptionalAttr(obj, state->late_defaults, &tmp) < 0) {
+        return -1;
+    }
+    if (tmp == NULL) {
+        tmp = PyList_New(0);
+        if (tmp == NULL) {
+            return -1;
+        }
+    }
+    {
+        int res;
+        Py_ssize_t len;
+        Py_ssize_t i;
+        if (!PyList_Check(tmp)) {
+            PyErr_Format(PyExc_TypeError, "arguments field \"late_defaults\" must be a list, not a %.200s", _PyType_Name(Py_TYPE(tmp)));
+            goto failed;
+        }
+        len = PyList_GET_SIZE(tmp);
+        late_defaults = _Py_asdl_expr_seq_new(len, arena);
+        if (late_defaults == NULL) goto failed;
+        for (i = 0; i < len; i++) {
+            expr_ty val;
+            PyObject *tmp2 = Py_NewRef(PyList_GET_ITEM(tmp, i));
+            if (_Py_EnterRecursiveCall(" while traversing 'arguments' node")) {
+                goto failed;
+            }
+            res = obj2ast_expr(state, tmp2, &val, arena);
+            _Py_LeaveRecursiveCall();
+            Py_DECREF(tmp2);
+            if (res != 0) goto failed;
+            if (len != PyList_GET_SIZE(tmp)) {
+                PyErr_SetString(PyExc_RuntimeError, "arguments field \"late_defaults\" changed size during iteration");
+                goto failed;
+            }
+            asdl_seq_SET(late_defaults, i, val);
+        }
+        Py_CLEAR(tmp);
+    }
     *out = _PyAST_arguments(posonlyargs, args, vararg, kwonlyargs, kw_defaults,
-                            kwarg, defaults, arena);
+                            kwarg, defaults, late_defaults, arena);
     if (*out == NULL) goto failed;
     return 0;
 failed:

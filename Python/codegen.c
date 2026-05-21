@@ -27,6 +27,7 @@
 #include "pycore_object.h"        // _Py_ANNOTATE_FORMAT_VALUE_WITH_FAKE_GLOBALS
 #include "pycore_pystate.h"       // _Py_GetConfig()
 #include "pycore_symtable.h"      // PySTEntryObject
+#include "pycore_typevarobject.h" // _Py_NoDefaultStruct
 #include "pycore_unicodeobject.h" // _PyUnicode_EqualToASCIIString
 #include "pycore_ceval.h"         // SPECIAL___ENTER__
 #include "pycore_template.h"      // _PyTemplate_Type
@@ -1146,8 +1147,70 @@ static int
 codegen_defaults(compiler *c, arguments_ty args,
                         location loc)
 {
-    VISIT_SEQ(c, expr, args->defaults);
+    Py_ssize_t late_default_count = args->late_defaults ?
+        asdl_seq_LEN(args->late_defaults) : 0;
+    assert(late_default_count == 0 ||
+           late_default_count == asdl_seq_LEN(args->defaults));
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(args->defaults); i++) {
+        expr_ty late_default = late_default_count ?
+            (expr_ty)asdl_seq_GET(args->late_defaults, i) : NULL;
+        if (late_default) {
+            ADDOP_LOAD_CONST(c, loc, &_Py_NoDefaultStruct);
+        }
+        else {
+            VISIT(c, expr, (expr_ty)asdl_seq_GET(args->defaults, i));
+        }
+    }
     ADDOP_I(c, loc, BUILD_TUPLE, asdl_seq_LEN(args->defaults));
+    return SUCCESS;
+}
+
+static int
+codegen_has_late_defaults(arguments_ty args)
+{
+    if (!args->late_defaults) {
+        return 0;
+    }
+    for (Py_ssize_t i = 0; i < asdl_seq_LEN(args->late_defaults); i++) {
+        if (asdl_seq_GET(args->late_defaults, i)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int
+codegen_late_defaults(compiler *c, location loc, arguments_ty args)
+{
+    Py_ssize_t late_default_count = args->late_defaults ?
+        asdl_seq_LEN(args->late_defaults) : 0;
+    assert(late_default_count == 0 ||
+           late_default_count == asdl_seq_LEN(args->defaults));
+    Py_ssize_t positional_count =
+        asdl_seq_LEN(args->posonlyargs) + asdl_seq_LEN(args->args);
+    Py_ssize_t default_count = asdl_seq_LEN(args->defaults);
+
+    for (Py_ssize_t i = 0; i < late_default_count; i++) {
+        expr_ty late_default = (expr_ty)asdl_seq_GET(args->late_defaults, i);
+        if (!late_default) {
+            continue;
+        }
+        Py_ssize_t arg_index = positional_count - default_count + i;
+        arg_ty arg = arg_index < asdl_seq_LEN(args->posonlyargs)
+            ? (arg_ty)asdl_seq_GET(args->posonlyargs, arg_index)
+            : (arg_ty)asdl_seq_GET(args->args,
+                                   arg_index - asdl_seq_LEN(args->posonlyargs));
+
+        NEW_JUMP_TARGET_LABEL(c, done);
+        RETURN_IF_ERROR(codegen_nameop(c, LOC(arg), arg->arg, Load));
+        ADDOP_LOAD_CONST(c, LOC(arg), &_Py_NoDefaultStruct);
+        ADDOP_I(c, LOC(arg), IS_OP, 0);
+        ADDOP(c, LOC(arg), TO_BOOL);
+        ADDOP_JUMP(c, LOC(arg), POP_JUMP_IF_FALSE, done);
+        VISIT(c, expr, late_default);
+        RETURN_IF_ERROR(codegen_nameop(c, LOC(arg), arg->arg, Store));
+        USE_LABEL(c, done);
+    }
     return SUCCESS;
 }
 
@@ -1361,12 +1424,26 @@ codegen_function_body(compiler *c, stmt_ty s, int is_async, Py_ssize_t funcflags
     NEW_JUMP_TARGET_LABEL(c, start);
     USE_LABEL(c, start);
     bool add_stopiteration_handler = ste->ste_coroutine || ste->ste_generator;
+    if (codegen_has_late_defaults(args)) {
+        if (is_async) {
+            _PyCompile_ExitScope(c);
+            return _PyCompile_Error(c, LOC(s),
+                                    "late-bound defaults are not supported for async functions");
+        }
+        if (ste->ste_generator) {
+            _PyCompile_ExitScope(c);
+            return _PyCompile_Error(c, LOC(s),
+                                    "late-bound defaults are not supported for generator functions");
+        }
+    }
     if (add_stopiteration_handler) {
         /* codegen_wrap_in_stopiteration_handler will push a block, so we need to account for that */
         RETURN_IF_ERROR(
             _PyCompile_PushFBlock(c, NO_LOCATION, COMPILE_FBLOCK_STOP_ITERATION,
                                   start, NO_LABEL, NULL));
     }
+
+    RETURN_IF_ERROR_IN_SCOPE(c, codegen_late_defaults(c, LOC(s), args));
 
     for (Py_ssize_t i = first_instr; i < asdl_seq_LEN(body); i++) {
         VISIT_IN_SCOPE(c, stmt, (stmt_ty)asdl_seq_GET(body, i));

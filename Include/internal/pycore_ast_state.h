@@ -217,6 +217,7 @@ struct ast_state {
     PyObject *kwd_attrs;
     PyObject *kwd_patterns;
     PyObject *kwonlyargs;
+    PyObject *late_defaults;
     PyObject *left;
     PyObject *level;
     PyObject *lineno;
